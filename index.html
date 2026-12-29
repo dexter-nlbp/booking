@@ -169,9 +169,11 @@ const CONFIG = {
   minNoticeHours: 12,
   daysAhead: 21,
   bufferMin: 15,
-  // Booking window, every day: 9:00 PM to 4:00 AM Philippine time (PH has no DST),
-  // which is 13:00 to 20:00 UTC. A meeting must start and end inside the window.
-  windowUtc: { startMin: 13 * 60, endMin: 20 * 60 },
+  // Booking hours in Philippine time (UTC+8, no DST), by PH calendar day.
+  // Monday to Friday: 12:30 AM to 6:00 AM and 6:00 PM to 9:00 PM. Saturday and Sunday: all day.
+  // A meeting must start and end inside one window. The Make scenarios enforce the same hours.
+  phOffsetMin: 480,
+  weekdayWindows: [{ startMin: 30, endMin: 6 * 60 }, { startMin: 18 * 60, endMin: 21 * 60 }],
   types: [
     { id: "15", label: "15 min", long: "15-minute call", minutes: 15, step: 15 },
     { id: "30", label: "30 min", long: "30-minute meeting", minutes: 30, step: 30 },
@@ -225,6 +227,15 @@ async function loadBusy() {
   state.loading = false; render();
 }
 
+function inHours(s, minutes) {
+  const ph = ms => new Date(ms + CONFIG.phOffsetMin * 60000);
+  const weekend = d => d.getUTCDay() === 0 || d.getUTCDay() === 6;
+  const a = ph(s);
+  if (weekend(a)) return weekend(ph(s + minutes * 60000 - 1));
+  const m = a.getUTCHours() * 60 + a.getUTCMinutes();
+  return CONFIG.weekdayWindows.some(w => m >= w.startMin && m + minutes <= w.endMin);
+}
+
 function allSlots() {
   if (!state.busy) return [];
   const t = state.type, step = t.step * 60000, len = t.minutes * 60000, buf = CONFIG.bufferMin * 60000;
@@ -232,8 +243,7 @@ function allSlots() {
   const last = Date.now() + CONFIG.daysAhead * 86400000;
   const out = [];
   for (let s = Math.ceil(earliest / step) * step; s <= last; s += step) {
-    const d = new Date(s), m = d.getUTCHours() * 60 + d.getUTCMinutes();
-    if (m < CONFIG.windowUtc.startMin || m + t.minutes > CONFIG.windowUtc.endMin) continue;
+    if (!inHours(s, t.minutes)) continue;
     if (!state.busy.some(b => s < b.end + buf && s + len > b.start - buf)) out.push(s);
   }
   return out;
